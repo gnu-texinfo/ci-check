@@ -967,6 +967,104 @@ jobs:
             ${{ env.package }}-*/build/util/test-suite.log
           retention-days: 28
           overwrite: true
+  check-msys2:
+    name: make check on mingw
+    needs: build-tarball
+    # Doc: https://docs.github.com/en/actions/using-jobs/using-a-matrix-for-your-jobs
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x86_64, arm64]
+        compiler: [gcc, clang]
+        crt: [msvcrt, ucrt]
+        exclude:
+          - cpu: arm64
+            compiler: gcc
+          - compiler: clang
+            crt: msvcrt
+          # Skip a build that hangs during the execution of 'configure'.
+          - cpu: x86_64
+            compiler: gcc
+            crt: msvcrt
+    # Doc: https://docs.github.com/en/actions/reference/workflows-and-actions/expressions
+    runs-on: ${{ case(matrix.cpu == 'arm64', 'windows-11-arm', 'windows-2022') }}
+    defaults:
+      run:
+        shell: msys2 '{0}'
+    steps:
+      # This is needed because we run a script stored in this repository.
+      - run: git config --global core.autocrlf input
+        shell: cmd
+      - uses: actions/checkout@v5
+      # Download the artifact to $GITHUB_WORKSPACE.
+      # Doc: https://github.com/actions/download-artifact?tab=readme-ov-file#usage
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarball
+      # Doc: https://github.com/msys2/setup-msys2
+      - uses: msys2/setup-msys2@v2
+        with:
+          # Doc: https://www.msys2.org/docs/environments/
+          msystem: ${{ case(matrix.cpu == 'arm64', 'CLANGARM64', matrix.compiler == 'clang', 'CLANG64', matrix.crt == 'ucrt', 'UCRT64', 'MINGW64') }}
+          update: true
+          # List of packages: https://packages.msys2.org/search
+          install: make diffutils
+                   ${{ case(matrix.cpu == 'arm64',      'mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-perl mingw-w64-clang-aarch64-perl-text-diff mingw-w64-clang-aarch64-perl-data-compare mingw-w64-clang-aarch64-ncurses mingw-w64-clang-aarch64-libiconv mingw-w64-clang-aarch64-gettext-runtime mingw-w64-clang-aarch64-swig',
+                            matrix.compiler == 'clang', 'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-perl mingw-w64-clang-x86_64-perl-text-diff mingw-w64-clang-x86_64-perl-data-compare mingw-w64-clang-x86_64-ncurses mingw-w64-clang-x86_64-libiconv mingw-w64-clang-x86_64-gettext-runtime mingw-w64-clang-x86_64-swig',
+                            matrix.crt == 'ucrt',       'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-perl mingw-w64-ucrt-x86_64-perl-text-diff mingw-w64-ucrt-x86_64-perl-data-compare mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-gettext-runtime mingw-w64-ucrt-x86_64-swig',
+                                                        'mingw-w64-x86_64-gcc perl-text-diff mingw-w64-perl-data-compare mingw-w64-x86_64-ncurses mingw-w64-x86_64-libiconv mingw-w64-x86_64-gettext-runtime mingw-w64-x86_64-swig')
+                    }} perl-devel perl-test-deep ncurses-devel libiconv-devel libintl gettext-devel libxcrypt libxcrypt-devel
+      - name: Windows version
+        run: cmd /c ver
+      - run: uname -a
+      - run: id
+      - run: env | LC_ALL=C sort
+      - run: pwd
+      - run: ls -l
+      - run: echo "$PATH"
+      - run: ls -l ${{ case(matrix.cpu == 'arm64', '/clangarm64', matrix.compiler == 'clang', '/clang64', matrix.crt == 'ucrt', '/ucrt64', '/mingw64') }}/bin
+      - run: ls -l /usr/bin
+      - run: ls -l /bin
+      - run: ${{ matrix.compiler }} -v -v
+      - run: echo '#include <stdio.h>' | ${{ matrix.compiler }} -E -dM - | grep UCRT
+      - run: echo 'int main () {}' > a.c; ${{ matrix.compiler }} a.c; objdump -p a.exe | grep DLL; rm a.exe
+      # MSYS2_ARG_CONV_EXCL='*' may avoid that configure hangs during execution
+      # of a here-document while creating config.status, but it cannot be
+      # left as some command fail with that setup.
+      - name: Build in MSYS2
+        run: |
+          set -x
+          export CPPFLAGS="-Wall"
+          export CC=${{ matrix.compiler }}
+          export PERL_EXT_CPPFLAGS="$CPPFLAGS"
+          ./build-on.sh '${{ env.package }}' '--host=${{ case(matrix.cpu == 'arm64', 'aarch64', 'x86_64') }}-w64-mingw32 --enable-additional-checks' 'make'
+      # Doc: https://docs.github.com/en/actions/using-workflows/storing-workflow-data-as-artifacts
+      #      https://github.com/actions/upload-artifact?tab=readme-ov-file#usage
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-mingw-${{ matrix.cpu }}-${{ matrix.crt }}-${{ matrix.compiler }}
+          path: |
+            ${{ env.package }}-*/build/config.cache
+            ${{ env.package }}-*/build/config.log
+            ${{ env.package }}-*/build/config.status
+            ${{ env.package }}-*/build/config.h
+            ${{ env.package }}-*/build/tta/config.cache
+            ${{ env.package }}-*/build/tta/config.log
+            ${{ env.package }}-*/build/tta/config.status
+            ${{ env.package }}-*/build/tta/config.h
+            ${{ env.package }}-*/build/log[1234]
+            ${{ env.package }}-*/build/info/test-suite.log
+            ${{ env.package }}-*/build/install-info/tests/test-suite.log
+            ${{ env.package }}-*/build/tta/perl/test-suite.log
+            ${{ env.package }}-*/build/tta/swig/perl/test-suite.log
+            ${{ env.package }}-*/build/tta/tests/test-suite.log
+            ${{ env.package }}-*/build/tta/tests/many_input_files/test-suite.log
+            ${{ env.package }}-*/build/Pod-Simple-Texinfo/test-suite.log
+            ${{ env.package }}-*/build/texindex/test-suite.log
+            ${{ env.package }}-*/build/util/test-suite.log
+          retention-days: 28
+          overwrite: true
   check-msvc:
     name: make check on MSVC
     needs: build-tarball
@@ -1061,104 +1159,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-msvc${{ matrix.bitness }}
-          path: |
-            ${{ env.package }}-*/build/config.cache
-            ${{ env.package }}-*/build/config.log
-            ${{ env.package }}-*/build/config.status
-            ${{ env.package }}-*/build/config.h
-            ${{ env.package }}-*/build/tta/config.cache
-            ${{ env.package }}-*/build/tta/config.log
-            ${{ env.package }}-*/build/tta/config.status
-            ${{ env.package }}-*/build/tta/config.h
-            ${{ env.package }}-*/build/log[1234]
-            ${{ env.package }}-*/build/info/test-suite.log
-            ${{ env.package }}-*/build/install-info/tests/test-suite.log
-            ${{ env.package }}-*/build/tta/perl/test-suite.log
-            ${{ env.package }}-*/build/tta/swig/perl/test-suite.log
-            ${{ env.package }}-*/build/tta/tests/test-suite.log
-            ${{ env.package }}-*/build/tta/tests/many_input_files/test-suite.log
-            ${{ env.package }}-*/build/Pod-Simple-Texinfo/test-suite.log
-            ${{ env.package }}-*/build/texindex/test-suite.log
-            ${{ env.package }}-*/build/util/test-suite.log
-          retention-days: 28
-          overwrite: true
-  check-msys2:
-    name: make check on mingw
-    needs: build-tarball
-    # Doc: https://docs.github.com/en/actions/using-jobs/using-a-matrix-for-your-jobs
-    strategy:
-      fail-fast: false
-      matrix:
-        cpu: [x86_64, arm64]
-        compiler: [gcc, clang]
-        crt: [msvcrt, ucrt]
-        exclude:
-          - cpu: arm64
-            compiler: gcc
-          - compiler: clang
-            crt: msvcrt
-          # Skip a build that hangs during the execution of 'configure'.
-          - cpu: x86_64
-            compiler: gcc
-            crt: msvcrt
-    # Doc: https://docs.github.com/en/actions/reference/workflows-and-actions/expressions
-    runs-on: ${{ case(matrix.cpu == 'arm64', 'windows-11-arm', 'windows-2022') }}
-    defaults:
-      run:
-        shell: msys2 '{0}'
-    steps:
-      # This is needed because we run a script stored in this repository.
-      - run: git config --global core.autocrlf input
-        shell: cmd
-      - uses: actions/checkout@v5
-      # Download the artifact to $GITHUB_WORKSPACE.
-      # Doc: https://github.com/actions/download-artifact?tab=readme-ov-file#usage
-      - uses: actions/download-artifact@v4
-        with:
-          name: tarball
-      # Doc: https://github.com/msys2/setup-msys2
-      - uses: msys2/setup-msys2@v2
-        with:
-          # Doc: https://www.msys2.org/docs/environments/
-          msystem: ${{ case(matrix.cpu == 'arm64', 'CLANGARM64', matrix.compiler == 'clang', 'CLANG64', matrix.crt == 'ucrt', 'UCRT64', 'MINGW64') }}
-          update: true
-          # List of packages: https://packages.msys2.org/search
-          install: make diffutils
-                   ${{ case(matrix.cpu == 'arm64',      'mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-perl mingw-w64-clang-aarch64-perl-text-diff mingw-w64-clang-aarch64-perl-data-compare mingw-w64-clang-aarch64-ncurses mingw-w64-clang-aarch64-libiconv mingw-w64-clang-aarch64-gettext-runtime mingw-w64-clang-aarch64-swig',
-                            matrix.compiler == 'clang', 'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-perl mingw-w64-clang-x86_64-perl-text-diff mingw-w64-clang-x86_64-perl-data-compare mingw-w64-clang-x86_64-ncurses mingw-w64-clang-x86_64-libiconv mingw-w64-clang-x86_64-gettext-runtime mingw-w64-clang-x86_64-swig',
-                            matrix.crt == 'ucrt',       'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-perl mingw-w64-ucrt-x86_64-perl-text-diff mingw-w64-ucrt-x86_64-perl-data-compare mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-libiconv mingw-w64-ucrt-x86_64-gettext-runtime mingw-w64-ucrt-x86_64-swig',
-                                                        'mingw-w64-x86_64-gcc perl-text-diff mingw-w64-perl-data-compare mingw-w64-x86_64-ncurses mingw-w64-x86_64-libiconv mingw-w64-x86_64-gettext-runtime mingw-w64-x86_64-swig')
-                    }} perl-devel perl-test-deep ncurses-devel libiconv-devel libintl gettext-devel libxcrypt libxcrypt-devel
-      - name: Windows version
-        run: cmd /c ver
-      - run: uname -a
-      - run: id
-      - run: env | LC_ALL=C sort
-      - run: pwd
-      - run: ls -l
-      - run: echo "$PATH"
-      - run: ls -l ${{ case(matrix.cpu == 'arm64', '/clangarm64', matrix.compiler == 'clang', '/clang64', matrix.crt == 'ucrt', '/ucrt64', '/mingw64') }}/bin
-      - run: ls -l /usr/bin
-      - run: ls -l /bin
-      - run: ${{ matrix.compiler }} -v -v
-      - run: echo '#include <stdio.h>' | ${{ matrix.compiler }} -E -dM - | grep UCRT
-      - run: echo 'int main () {}' > a.c; ${{ matrix.compiler }} a.c; objdump -p a.exe | grep DLL; rm a.exe
-      # MSYS2_ARG_CONV_EXCL='*' may avoid that configure hangs during execution
-      # of a here-document while creating config.status, but it cannot be
-      # left as some command fail with that setup.
-      - name: Build in MSYS2
-        run: |
-          set -x
-          export CPPFLAGS="-Wall"
-          export CC=${{ matrix.compiler }}
-          export PERL_EXT_CPPFLAGS="$CPPFLAGS"
-          ./build-on.sh '${{ env.package }}' '--host=${{ case(matrix.cpu == 'arm64', 'aarch64', 'x86_64') }}-w64-mingw32 --enable-additional-checks' 'make'
-      # Doc: https://docs.github.com/en/actions/using-workflows/storing-workflow-data-as-artifacts
-      #      https://github.com/actions/upload-artifact?tab=readme-ov-file#usage
-      - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: logs-mingw-${{ matrix.cpu }}-${{ matrix.crt }}-${{ matrix.compiler }}
           path: |
             ${{ env.package }}-*/build/config.cache
             ${{ env.package }}-*/build/config.log
