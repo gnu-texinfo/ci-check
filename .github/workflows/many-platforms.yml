@@ -781,9 +781,9 @@ jobs:
       CYGWIN_NOWINPATH: 1
     # The cygwin-64 runner got stuck before probably because of issues with
     # info tests with pseudotty.
-    # It needs a long time to run, 15 minutes for compilation 15 minutes for
+    # It needs a long time to run, 15 minutes for compilation, > 15 minutes for
     # checks
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       # This is needed because we run a script stored in this repository.
       - run: git config --global core.autocrlf input
